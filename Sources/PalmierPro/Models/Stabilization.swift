@@ -29,7 +29,7 @@ enum StabEngine: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    /// Native engines apply per-frame corrections through the compositor; vid.stab bakes a file.
+    /// Native engines use Vision-analyzed raw frames + PathSmoother; vid.stab uses extracted transforms.
     var isNative: Bool { self != .vidstab }
 }
 

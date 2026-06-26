@@ -447,7 +447,7 @@ struct InspectorView: View {
                             set: { v in
                                 updateStabilization(clip: clip) { $0.engine = v }
                                 if v == .vidstab {
-                                    triggerBake(clip: clip, smoothness: stab?.smoothness ?? 0.5)
+                                    triggerExtract(clip: clip, smoothness: stab?.smoothness ?? 0.5)
                                 }
                             })) {
                             ForEach(StabEngine.allCases, id: \.self) { eng in
@@ -478,7 +478,7 @@ struct InspectorView: View {
                             set: { v in
                                 updateStabilization(clip: clip) { $0.smoothness = v }
                                 if stab?.engine == .vidstab {
-                                    triggerBake(clip: clip, smoothness: v)
+                                    triggerExtract(clip: clip, smoothness: v)
                                 }
                             }),
                             in: 0...1)
@@ -495,7 +495,7 @@ struct InspectorView: View {
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                     }
                     if let p = bakeProgress, p < 1 {
-                        Text("Stabilizing… \(Int(p * 100))%")
+                        Text("Extracting transforms… \(Int(p * 100))%")
                             .font(.system(size: AppTheme.FontSize.xs))
                             .foregroundStyle(AppTheme.Text.tertiaryColor)
                     }
@@ -531,11 +531,11 @@ struct InspectorView: View {
         editor.videoEngine?.refreshVisuals()
     }
 
-    /// On enable, kick off the right work for the chosen engine: a bake for vid.stab, Vision
+    /// On enable, kick off the right work for the chosen engine: extraction for vid.stab, Vision
     /// analysis for the native engines.
     private func triggerStabilization(_ clip: Clip) {
         if (clip.stabilization?.engine ?? .vidstab) == .vidstab {
-            triggerBake(clip: clip, smoothness: clip.stabilization?.smoothness ?? 0.5)
+            triggerExtract(clip: clip, smoothness: clip.stabilization?.smoothness ?? 0.5)
         } else {
             triggerStabilizationAnalysis(clip)
         }
@@ -547,9 +547,9 @@ struct InspectorView: View {
         editor.stabilizationManager.analyze(assetId: clip.mediaRef, url: url)
     }
 
-    private func triggerBake(clip: Clip, smoothness: Double) {
+    private func triggerExtract(clip: Clip, smoothness: Double) {
         guard let url = editor.mediaResolver.resolveURL(for: clip.mediaRef) else { return }
-        editor.stabilizationManager.enqueueBake(assetId: clip.mediaRef, url: url, smoothness: smoothness)
+        editor.stabilizationManager.enqueueExtract(assetId: clip.mediaRef, url: url, smoothness: smoothness)
     }
 
     @ViewBuilder

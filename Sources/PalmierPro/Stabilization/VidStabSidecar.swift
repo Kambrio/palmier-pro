@@ -1,0 +1,38 @@
+import Foundation
+
+struct VidStabSidecar: Codable, Sendable, Equatable {
+    var version: Int = VidStabSidecarStore.currentVersion
+    var sourceSig: String
+    var smoothness: Double
+    var capability: String          // "vidstab" or "deshake"
+    var fps: Double
+    var frames: [StabFrameTransform]
+}
+
+enum VidStabSidecarStore {
+    static let currentVersion = 1
+
+    static func fileURL(assetId: String, baseDir: URL) -> URL {
+        StabilizationSidecar.dir(baseDir: baseDir).appendingPathComponent("\(assetId).vstab.json")
+    }
+
+    static func read(
+        assetId: String, baseDir: URL,
+        sourceSig: String, smoothness: Double, capability: String
+    ) -> VidStabSidecar? {
+        guard let data = try? Data(contentsOf: fileURL(assetId: assetId, baseDir: baseDir)),
+              let s = try? JSONDecoder().decode(VidStabSidecar.self, from: data),
+              s.version == currentVersion,
+              s.sourceSig == sourceSig,
+              s.smoothness == smoothness,
+              s.capability == capability else { return nil }
+        return s
+    }
+
+    static func write(_ s: VidStabSidecar, assetId: String, baseDir: URL) throws {
+        let url = fileURL(assetId: assetId, baseDir: baseDir)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(s).write(to: url, options: .atomic)
+    }
+}

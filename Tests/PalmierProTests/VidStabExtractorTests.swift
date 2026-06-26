@@ -3,6 +3,9 @@ import Foundation
 import AVFoundation
 @testable import PalmierPro
 
+// Serialized: both tests create `.vstab-*` temps in the shared temp dir, so the leak check would
+// otherwise race with the other test's in-flight temp.
+@Suite(.serialized)
 struct VidStabExtractorTests {
     @Test func extractYieldsFiniteBoundedTransforms() async throws {
         guard let ffmpeg = await MainActor.run(body: { VidStab.ffmpegPath() }) else { return }

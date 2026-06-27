@@ -11,7 +11,7 @@ struct VidStabSidecar: Codable, Sendable, Equatable {
 
 enum VidStabSidecarStore {
     static let currentVersion = 2
-    static let currentDetectVersion = 1  // bump if detection filter args change
+    static let currentDetectVersion = 2  // bump if detection/aggregation math changes (v2: rotation-sign fix)
 
     static func fileURL(assetId: String, baseDir: URL) -> URL {
         StabilizationSidecar.dir(baseDir: baseDir).appendingPathComponent("\(assetId).vstab.json")

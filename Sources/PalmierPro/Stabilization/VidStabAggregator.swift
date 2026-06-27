@@ -29,7 +29,10 @@ enum VidStabAggregator {
             let a2 = atan2(Double(m.fy) - cy + Double(m.vy), Double(m.fx) - cx + Double(m.vx))
             angles.append(a2 - a1)
         }
-        let alpha = -cleanmean(angles)
+        // Content-motion convention, matching the (un-negated) translation cleanmean below — so the
+        // off-center term and the downstream correction treat rotation and translation consistently.
+        // (Negating alpha here, as vid.stab does internally, mixed conventions → rotation anti-stabilized.)
+        let alpha = cleanmean(angles)
 
         let mx = cleanmean(motions.map { Double($0.vx) })
         let my = cleanmean(motions.map { Double($0.vy) })

@@ -66,11 +66,7 @@ enum PathSmoother {
         let lambda = pow(10.0, 1.0 + smoothness * 2.5)        // L1 penalty (max ~3000: removes bob, keeps real travel)
         let sigma  = 1 + smoothness * 59                       // Gaussian window (wider than before for low-freq bob)
         func smoothChannel(_ xs: [Double]) -> [Double] {
-            if engine == .smooth { return gaussianSmooth(xs, sigma: sigma) }
-            // L1 builds the path from constant-velocity segments; the velocity snaps at each join
-            // read as "robotic". A light Gaussian rounds those joins into smooth accelerations
-            // while keeping L1's tiny corrections / low crop.
-            return gaussianSmooth(l1Smooth(xs, lambda: lambda), sigma: 6)
+            engine == .smooth ? gaussianSmooth(xs, sigma: sigma) : l1Smooth(xs, lambda: lambda)
         }
         let txS = smoothChannel(path.map(\.tx))
         let tyS = smoothChannel(path.map(\.ty))

@@ -21,7 +21,7 @@ final class StabilizationManager {
 
     /// assetId → extraction progress (0…1) for HUD/inspector.
     private(set) var bakeProgress: [String: Double] = [:]
-    private var pendingExtracts: [(assetId: String, url: URL, smoothness: Double)] = []
+    private var pendingExtracts: [(assetId: String, url: URL)] = []
     private var runningExtract: String?
     private var extractJob: Task<Void, Never>?
 
@@ -39,22 +39,23 @@ final class StabilizationManager {
         }
     }
 
-    func hasVidStabTransforms(assetId: String, smoothness: Double) -> Bool {
+    func hasVidStabTransforms(assetId: String) -> Bool {
         guard let base = baseDir,
               let sourceURL = editor.mediaAssetsById[assetId]?.url,
               let sourceSig = ProxySignature.of(sourceURL) else { return false }
         let cap = capabilityString(VidStab.capability)
         return VidStabSidecarStore.read(
             assetId: assetId, baseDir: base,
-            sourceSig: sourceSig, smoothness: smoothness, capability: cap) != nil
+            sourceSig: sourceSig, capability: cap) != nil
     }
 
     /// Enqueue a transform extraction if not already current, running, or pending for this asset.
-    func enqueueExtract(assetId: String, url: URL, smoothness: Double) {
+    func enqueueExtract(assetId: String, url: URL) {
         guard baseDir != nil else { return }
-        if hasVidStabTransforms(assetId: assetId, smoothness: smoothness) { return }
+        guard VidStab.capability == .vidstab else { return }  // Approach A only for libvidstab
+        if hasVidStabTransforms(assetId: assetId) { return }
         if runningExtract == assetId || pendingExtracts.contains(where: { $0.assetId == assetId }) { return }
-        pendingExtracts.append((assetId, url, smoothness))
+        pendingExtracts.append((assetId, url))
         if extractJob == nil { startExtractDraining() }
     }
 
@@ -62,23 +63,26 @@ final class StabilizationManager {
         extractJob = Task { [weak self] in
             while let next = self?.dequeueExtract() {
                 self?.runningExtract = next.assetId
-                await self?.runExtract(assetId: next.assetId, url: next.url, smoothness: next.smoothness)
+                await self?.runExtract(assetId: next.assetId, url: next.url)
                 self?.runningExtract = nil
             }
             self?.extractJob = nil
         }
     }
 
-    private func dequeueExtract() -> (assetId: String, url: URL, smoothness: Double)? {
+    private func dequeueExtract() -> (assetId: String, url: URL)? {
         guard !pendingExtracts.isEmpty else { return nil }
         return pendingExtracts.removeFirst()
     }
 
-    private func runExtract(assetId: String, url: URL, smoothness: Double) async {
+    private func runExtract(assetId: String, url: URL) async {
         guard let base = baseDir,
               let ffmpeg = VidStab.ffmpegPath() else { return }
         let cap = VidStab.capability
-        guard cap != .none else { return }
+        guard cap == .vidstab else {
+            Log.proxy.info("vidstab extract skipped: no libvidstab (capability=\(self.capabilityString(cap)))")
+            return
+        }
         bakeProgress[assetId] = 0
         // Prefer proxy for speed; transforms are normalized so resolution doesn't matter.
         let proxy = editor.mediaManifest.useProxies ? editor.mediaResolver.proxyURL(for: assetId) : nil
@@ -87,12 +91,13 @@ final class StabilizationManager {
         guard let sourceSig = ProxySignature.of(url) else { return }
         do {
             let (fps, frames) = try await VidStabExtractor.extract(
-                input: input, smoothness: smoothness, capability: cap, ffmpeg: ffmpeg) { p in
+                input: input, capability: cap, ffmpeg: ffmpeg) { p in
                     Task { @MainActor [weak self] in self?.bakeProgress[assetId] = p }
                 }
             let sidecar = VidStabSidecar(
-                sourceSig: sourceSig, smoothness: smoothness,
-                capability: capStr, fps: fps, frames: frames)
+                sourceSig: sourceSig, capability: capStr,
+                detectVersion: VidStabSidecarStore.currentDetectVersion,
+                fps: fps, frames: frames)
             try VidStabSidecarStore.write(sidecar, assetId: assetId, baseDir: base)
             correctionCache.removeAll()
             bakeProgress[assetId] = 1
@@ -116,8 +121,7 @@ final class StabilizationManager {
                       clip.stabilization?.engine == .vidstab,
                       seen.insert(clip.mediaRef).inserted,
                       let url = editor.mediaResolver.resolveURL(for: clip.mediaRef) else { continue }
-                let smoothness = clip.stabilization?.smoothness ?? 0.5
-                enqueueExtract(assetId: clip.mediaRef, url: url, smoothness: smoothness)
+                enqueueExtract(assetId: clip.mediaRef, url: url)
             }
         }
     }
@@ -225,13 +229,15 @@ final class StabilizationManager {
             let cap = capabilityString(VidStab.capability)
             guard let sidecar = VidStabSidecarStore.read(
                 assetId: clip.mediaRef, baseDir: base,
-                sourceSig: sourceSig, smoothness: stab.smoothness, capability: cap) else { return nil }
+                sourceSig: sourceSig, capability: cap) else { return nil }
             let start = clip.trimStartFrame
             let end = min(sidecar.frames.count, start + clip.sourceFramesConsumed)
             guard end > start else { return nil }
-            let windowed = Array(sidecar.frames[start..<end])
-            // vid.stab already smoothed; no PathSmoother pass. Zoom is in each frame's scale.
-            let result = PathSmoother.Result(corrections: windowed, cropZoom: 1)
+            // The sidecar holds an absolute camera path; run PathSmoother the same way as native.
+            // Changing smoothness re-smooths instantly — no re-detect needed.
+            let result = PathSmoother.corrections(
+                raw: sidecar.frames, window: start..<end,
+                method: stab.method, engine: stab.engine, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
             correctionCache[key] = result
             return result
         }
@@ -265,7 +271,7 @@ final class StabilizationManager {
                       let result = corrections(for: clip, assetURL: srcURL)
                 else { continue }
                 let zoom = CGFloat(result.cropZoom)
-                // vid.stab always uses the affine path (transforms are already final similarities).
+                // vid.stab always uses the affine path (transforms are similarities).
                 // Perspective method only applies to native engines.
                 if stab.method == .perspective && stab.engine.isNative {
                     stabByClip[clip.id] = StabResolved(affines: [], perspective: result.corrections, zoom: zoom)

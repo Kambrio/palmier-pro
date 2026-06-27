@@ -447,7 +447,7 @@ struct InspectorView: View {
                             set: { v in
                                 updateStabilization(clip: clip) { $0.engine = v }
                                 if v == .vidstab {
-                                    triggerExtract(clip: clip, smoothness: stab?.smoothness ?? 0.5)
+                                    triggerExtract(clip: clip)
                                 }
                             })) {
                             ForEach(StabEngine.allCases, id: \.self) { eng in
@@ -478,7 +478,7 @@ struct InspectorView: View {
                             set: { v in
                                 updateStabilization(clip: clip) { $0.smoothness = v }
                                 if stab?.engine == .vidstab {
-                                    triggerExtract(clip: clip, smoothness: v)
+                                    // Smoothness is now render-time; no re-extraction needed.
                                 }
                             }),
                             in: 0...1)
@@ -535,7 +535,7 @@ struct InspectorView: View {
     /// analysis for the native engines.
     private func triggerStabilization(_ clip: Clip) {
         if (clip.stabilization?.engine ?? .vidstab) == .vidstab {
-            triggerExtract(clip: clip, smoothness: clip.stabilization?.smoothness ?? 0.5)
+            triggerExtract(clip: clip)
         } else {
             triggerStabilizationAnalysis(clip)
         }
@@ -547,9 +547,9 @@ struct InspectorView: View {
         editor.stabilizationManager.analyze(assetId: clip.mediaRef, url: url)
     }
 
-    private func triggerExtract(clip: Clip, smoothness: Double) {
+    private func triggerExtract(clip: Clip) {
         guard let url = editor.mediaResolver.resolveURL(for: clip.mediaRef) else { return }
-        editor.stabilizationManager.enqueueExtract(assetId: clip.mediaRef, url: url, smoothness: smoothness)
+        editor.stabilizationManager.enqueueExtract(assetId: clip.mediaRef, url: url)
     }
 
     @ViewBuilder

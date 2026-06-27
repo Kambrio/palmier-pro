@@ -1,82 +1,90 @@
 import AVFoundation
-import CoreImage
-import simd
+import Foundation
 
 enum VidStabExtractor {
     struct Failure: LocalizedError { let reason: String; var errorDescription: String? { reason } }
 
-    /// Run vid.stab on `input` to a temp file, then recover its per-frame stabilization as
-    /// normalized transforms by registering each stabilized frame against its original.
-    /// Returns one StabFrameTransform per source frame (frames[0] = identity). progress 0…1.
+    /// Run vidstabdetect on `input` to a temp .trf, parse and aggregate local motions to a
+    /// per-frame absolute camera path, then return it as `[StabFrameTransform]`.
+    /// frames[0] = identity. progress 0…1.
     static func extract(
-        input: URL, smoothness: Double, capability: VidStab.Capability, ffmpeg: String,
+        input: URL, capability: VidStab.Capability, ffmpeg: String,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> (fps: Double, frames: [StabFrameTransform]) {
-        let tmpDir = FileManager.default.temporaryDirectory
-        let stab = tmpDir.appendingPathComponent(".vstab-\(UUID().uuidString).mov")
-        defer { try? FileManager.default.removeItem(at: stab) }
+        guard capability == .vidstab else {
+            throw Failure(reason: "vidstab detection requires libvidstab capability")
+        }
 
-        // Run vid.stab to a temp file; transforms are normalized so resolution doesn't matter.
-        try await FFmpegStabService.stabilize(
-            source: input, to: stab, smoothness: smoothness, maxLongEdge: 0,
-            capability: capability, ffmpeg: ffmpeg, progress: { progress($0 * 0.6) })
+        let tmpDir = FileManager.default.temporaryDirectory
+        let trf = tmpDir.appendingPathComponent(".vstab-\(UUID().uuidString).trf")
+        defer { try? FileManager.default.removeItem(at: trf) }
+
+        // Run vidstabdetect only — no encode.
+        try await FFmpegStabService.detect(input: input, ffmpeg: ffmpeg, resultTRF: trf) { p in
+            progress(p * 0.85)
+        }
         try Task.checkCancellation()
 
-        let origAsset = AVURLAsset(url: input)
-        let stabAsset = AVURLAsset(url: stab)
+        // Parse the .trf binary.
+        guard let data = try? Data(contentsOf: trf),
+              let trfFrames = TrfParser.parse(data), !trfFrames.isEmpty else {
+            throw Failure(reason: "failed to parse .trf file")
+        }
 
-        guard let origTrack = try await origAsset.loadTracks(withMediaType: .video).first,
-              let stabTrack = try await stabAsset.loadTracks(withMediaType: .video).first else {
+        // Probe analysis frame dimensions from the first video frame.
+        let asset = AVURLAsset(url: input)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw Failure(reason: "no video track")
         }
-
         let fps: Double
-        let rawFPS = try await origTrack.load(.nominalFrameRate)
+        let rawFPS = try await track.load(.nominalFrameRate)
         fps = rawFPS > 0 ? Double(rawFPS) : 30
+        let naturalSize = try await track.load(.naturalSize)
+        let preferredTransform = try await track.load(.preferredTransform)
+        let displaySize = naturalSize.applying(preferredTransform)
+        let frameW = abs(displaySize.width) > 0 ? Double(abs(displaySize.width)) : Double(naturalSize.width)
+        let frameH = abs(displaySize.height) > 0 ? Double(abs(displaySize.height)) : Double(naturalSize.height)
 
-        let origReader = try AVAssetReader(asset: origAsset)
-        let stabReader = try AVAssetReader(asset: stabAsset)
+        // Aggregate each frame's local motions → inter-frame (dtx, dty, drot, scale=1).
+        // Accumulate to an absolute camera path, mirroring StabilizationAnalyzer.analyze's
+        // accumulation exactly (same clamps, same similarityTransform helper, scale fixed to 1).
+        var frames: [StabFrameTransform] = [.identity]
+        var accTx = 0.0, accTy = 0.0, accRot = 0.0
 
-        let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        let origOutput = AVAssetReaderTrackOutput(track: origTrack, outputSettings: settings)
-        let stabOutput = AVAssetReaderTrackOutput(track: stabTrack, outputSettings: settings)
-        origOutput.alwaysCopiesSampleData = false
-        stabOutput.alwaysCopiesSampleData = false
-        origReader.add(origOutput)
-        stabReader.add(stabOutput)
-
-        guard origReader.startReading(), stabReader.startReading() else {
-            throw Failure(reason: "reader failed to start")
-        }
-
-        var frames: [StabFrameTransform] = []
-        var count = 0
-
-        while true {
+        for (i, frame) in trfFrames.enumerated() {
             try Task.checkCancellation()
-            let done = autoreleasepool { () -> Bool in
-                guard let os = origOutput.copyNextSampleBuffer(),
-                      let ss = stabOutput.copyNextSampleBuffer(),
-                      let ob = CMSampleBufferGetImageBuffer(os),
-                      let sb = CMSampleBufferGetImageBuffer(ss) else { return true }
-                // T maps original → stabilized = the per-frame stabilization correction.
-                frames.append(VisionRegister.similarity(from: ob, to: sb) ?? .identity)
-                count += 1
-                if count % 10 == 0 { progress(0.6 + 0.4 * min(1, Double(count) / 600.0)) }
-                return false
-            }
-            if done { break }
-            if count % 30 == 0 { await Task.yield() }
+            let (dtx, dty, drot) = VidStabAggregator.transform(frame.motions, frameW: frameW, frameH: frameH)
+
+            // Clamp per-frame deltas to the same sane bounds as the native analyzer.
+            let cdtx = dtx.clamped(to: -0.08...0.08)
+            let cdty = dty.clamped(to: -0.08...0.08)
+            let cdrot = drot.clamped(to: -0.087...0.087)  // ±5°
+
+            accTx = (accTx + cdtx).clamped(to: -50...50)
+            accTy = (accTy + cdty).clamped(to: -50...50)
+            accRot = (accRot + cdrot).clamped(to: -50...50)
+
+            frames.append(similarityTransform(tx: accTx, ty: accTy, rot: accRot))
+
+            if i % 10 == 0 { progress(0.85 + 0.15 * min(1, Double(i) / Double(max(1, trfFrames.count)))) }
+            if i % 30 == 0 { await Task.yield() }
         }
 
-        origReader.cancelReading()
-        stabReader.cancelReading()
-
-        guard !frames.isEmpty else { throw Failure(reason: "no frames extracted") }
-        // Force identity on frame 0 — registration against the (near-identical) stabilized frame 0
-        // may pick up tiny numerical noise; start the path clean.
-        frames[0] = .identity
         progress(1)
         return (fps, frames)
     }
+
+    /// Builds a similarity StabFrameTransform about the normalized frame center (0.5, 0.5).
+    /// scale=1 — vid.stab detection gives no scale information.
+    private static func similarityTransform(tx: Double, ty: Double, rot: Double) -> StabFrameTransform {
+        let cs = cos(rot), sn = sin(rot)
+        let cx = 0.5, cy = 0.5
+        let ex = tx + cx - (cs * cx - sn * cy)
+        let ey = ty + cy - (sn * cx + cs * cy)
+        return StabFrameTransform(m: [cs, -sn, ex, sn, cs, ey, 0, 0, 1])
+    }
+}
+
+private extension Double {
+    func clamped(to r: ClosedRange<Double>) -> Double { min(max(self, r.lowerBound), r.upperBound) }
 }

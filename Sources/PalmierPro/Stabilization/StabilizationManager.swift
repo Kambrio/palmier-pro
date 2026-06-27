@@ -233,11 +233,15 @@ final class StabilizationManager {
             let start = clip.trimStartFrame
             let end = min(sidecar.frames.count, start + clip.sourceFramesConsumed)
             guard end > start else { return nil }
-            // The sidecar holds an absolute camera path; run PathSmoother the same way as native.
-            // Changing smoothness re-smooths instantly — no re-detect needed.
+            // Translation-only (.position) + Gaussian low-pass (.smooth): vid.stab's per-field
+            // rotation estimate drifts badly (≈70° over a clip), and L1 flattens the whole
+            // trajectory at high smoothness — fighting the real pan + amplifying that drift → "goes
+            // crazy". Gaussian preserves the low-frequency trajectory (pan/drift cancel in
+            // smoothed−raw) and removes only the high-frequency shake; dropping rotation avoids the
+            // unreliable angle estimate. Smoothness re-smooths instantly (no re-detect).
             let result = PathSmoother.corrections(
                 raw: sidecar.frames, window: start..<end,
-                method: stab.method, engine: stab.engine, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
+                method: .position, engine: .smooth, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
             correctionCache[key] = result
             return result
         }

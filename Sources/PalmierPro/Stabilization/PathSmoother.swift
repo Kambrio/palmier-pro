@@ -92,10 +92,12 @@ enum PathSmoother {
             maxAbsRot = max(maxAbsRot, abs(cor.rot))
         }
 
-        // 4. Crop zoom: cover translation + rotation-induced corner displacement, but cap it —
-        //    an aggressive zoom is more objectionable than a sliver of exposed edge on big shakes.
+        // 4. Crop zoom MUST cover the applied correction or the frame visibly shifts within the
+        //    zoom (looks destabilized). Cap 1.5 matches the ±0.25 translation clamp exactly
+        //    (zoom z hides translation (z−1)/2 → 1.5 hides 0.25); higher smoothness → bigger
+        //    correction → more zoom, which is the inherent cost of holding a steadier frame.
         let rotMargin = sin(min(maxAbsRot, 0.35))
-        let cropZoom = cropToFit ? min(1.25, 1 + 2 * (max(maxAbsTx, maxAbsTy) + rotMargin)) : 1.0
+        let cropZoom = cropToFit ? min(1.5, 1 + 2 * (max(maxAbsTx, maxAbsTy) + rotMargin)) : 1.0
         return Result(corrections: corrections, cropZoom: max(1.0, cropZoom))
     }
 

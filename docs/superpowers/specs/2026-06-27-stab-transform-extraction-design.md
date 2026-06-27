@@ -6,7 +6,39 @@ per-frame stabilization as normalized transforms and apply them through the exis
 non-destructive compositor layer. Eliminates baked `.mov` files (disk) and the export re-encode
 (render speed); resolution-independent (preview + export apply transforms at their own res).
 
-## Approach (B — recovery by registration)
+## Approach A (CHOSEN, after B failed) — parse vid.stab `.trf`, reuse native pipeline
+
+B (registration recovery) reintroduced Vision noise → wobble. A uses vid.stab's robust DETECTION
+directly: run `vidstabdetect` only (no encode), parse the `.trf`, aggregate local motions to a
+per-frame camera motion, then feed the **existing native pipeline** (accumulate → L1 smooth →
+compositor). No encode, no baked media, no registration. Changing smoothness re-smooths instantly
+(detection is cached; smoothing is render-time).
+
+### .trf binary format (verified empirically, little-endian)
+- 4 bytes: `"TRF"` + version char (`'1'`).
+- Config: `int32 accuracy, int32 shakiness, int32 stepSize, double contrastThreshold` (20 bytes).
+- Per frame, repeated to EOF: `int32 frameNum, int32 count`, then `count ×` LocalMotion:
+  `int16 v.x, v.y, f.x, f.y, f.size` (10 bytes) + `double contrast, match` (16 bytes) = **26 bytes**.
+  (frame 1 typically has 0 motions.)
+
+### Aggregation (per frame, from vid.stab `vsSimpleMotionsToTransform`)
+- `center = mean(f.x), mean(f.y)` over the frame's motions.
+- per motion: `a1 = atan2(f.y−cy, f.x−cx)`, `a2 = atan2(f.y−cy+v.y, f.x−cx+v.x)`, `diff = a2−a1`.
+- `alpha = −cleanmean(diffs)` (rotation).
+- `mean = cleanmean(v.x), cleanmean(v.y)`; off-center correction with `p = center − frameCenter`:
+  `tx = mean.x + (cos α −1)·p_x − sin α·p_y`, `ty = mean.y + sin α·p_x + (cos α −1)·p_y`.
+- `cleanmean` = trimmed mean (sort, drop ~20% each end, average the middle).
+- Normalize: `tx/W, ty/H` (W,H = analysis frame dims), `alpha` (radians), scale = 1.
+- Accumulate inter-frame → absolute path (bounded similarity, like StabilizationAnalyzer) → sidecar.
+- `corrections(for:)` runs PathSmoother (L1) on this path with the clip's smoothness — identical to
+  the native render path; only the DETECTION source differs (vid.stab vs Vision).
+
+### Sidecar
+Keyed by `sourceSig + detectionParams` (NOT smoothness — smoothing is render-time).
+
+---
+
+## Approach (B — recovery by registration) [FAILED — kept for record]
 
 vid.stab's per-frame global transform isn't exported (the `.trf` is raw local motions). So we
 recover it by registering vid.stab's output against its input — same-content alignment, the

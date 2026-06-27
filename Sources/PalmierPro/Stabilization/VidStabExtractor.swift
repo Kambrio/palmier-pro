@@ -48,7 +48,10 @@ enum VidStabExtractor {
         // Aggregate each frame's local motions → inter-frame (dtx, dty, drot, scale=1).
         // Accumulate to an absolute camera path, mirroring StabilizationAnalyzer.analyze's
         // accumulation exactly (same clamps, same similarityTransform helper, scale fixed to 1).
-        var frames: [StabFrameTransform] = [.identity]
+        // One transform per source frame, aligned 1:1. .trf frame 1 has 0 motions → yields the
+        // identity for source frame 0; do NOT prepend an extra identity (that shifted the whole
+        // path one frame, putting corrections anti-phase → amplifying high-frequency shake).
+        var frames: [StabFrameTransform] = []
         var accTx = 0.0, accTy = 0.0, accRot = 0.0
 
         for (i, frame) in trfFrames.enumerated() {

@@ -233,14 +233,13 @@ final class StabilizationManager {
             let start = clip.trimStartFrame
             let end = min(sidecar.frames.count, start + clip.sourceFramesConsumed)
             guard end > start else { return nil }
-            // Translation-only (.position) + L1 (.l1): L1 removes low-frequency sway/bob (which a
-            // Gaussian low-pass keeps) by distinguishing intended linear motion from curvature.
-            // Rotation is dropped — vid.stab's per-field angle estimate drifts ≈70° and was the
-            // source of L1 "going crazy"; without it, L1 on translation follows the real travel and
-            // kills the bob. Smoothness re-smooths instantly (no re-detect).
+            // Translation-only (.position) + Gaussian (.smooth) — this is what vid.stab itself does
+            // (a Gaussian low-pass on the camera path); L1's piecewise-linear path reads "robotic".
+            // Rotation is dropped (the per-field angle estimate drifts ≈70°, unreliable). With the
+            // extractor off-by-one fixed, corrections are in-phase and actually cancel the shake.
             let result = PathSmoother.corrections(
                 raw: sidecar.frames, window: start..<end,
-                method: .position, engine: .l1, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
+                method: .position, engine: .smooth, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
             correctionCache[key] = result
             return result
         }

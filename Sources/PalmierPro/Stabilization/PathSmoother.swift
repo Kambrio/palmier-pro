@@ -81,9 +81,11 @@ enum PathSmoother {
                             ty: tyS[k] - path[k].ty,
                             rot: (method == .position) ? 0 : rotS[k] - path[k].rot,
                             scale: (method == .position) ? 1 : scS[k] / max(path[k].scale, 1e-9))
-            // Defense-in-depth: NaN-safe clamp so no non-finite value can reach a correction matrix.
-            cor.tx = safeClamp(cor.tx, -0.25, 0.25)
-            cor.ty = safeClamp(cor.ty, -0.25, 0.25)
+            // Generous safety clamp (NaN-safe). Was ±0.25 but real corrections reach ~0.37 on
+            // moving footage; clamping there truncated them → residual shake. ±0.45 lets the
+            // smoother apply what it computes; the crop zoom below scales to cover it.
+            cor.tx = safeClamp(cor.tx, -0.45, 0.45)
+            cor.ty = safeClamp(cor.ty, -0.45, 0.45)
             cor.rot = safeClamp(cor.rot, -0.35, 0.35)
             cor.scale = cor.scale.isFinite ? min(max(cor.scale, 0.5), 2.0) : 1.0
             corrections.append(compose(cor))
@@ -93,11 +95,11 @@ enum PathSmoother {
         }
 
         // 4. Crop zoom MUST cover the applied correction or the frame visibly shifts within the
-        //    zoom (looks destabilized). Cap 1.5 matches the ±0.25 translation clamp exactly
-        //    (zoom z hides translation (z−1)/2 → 1.5 hides 0.25); higher smoothness → bigger
-        //    correction → more zoom, which is the inherent cost of holding a steadier frame.
+        //    zoom (looks destabilized). Cap 1.9 matches the ±0.45 translation clamp (zoom z hides
+        //    (z−1)/2 → 1.9 hides 0.45). Higher smoothness → bigger correction → more zoom, the
+        //    inherent cost of holding a steadier frame; smoothness lets the user pick the trade.
         let rotMargin = sin(min(maxAbsRot, 0.35))
-        let cropZoom = cropToFit ? min(1.5, 1 + 2 * (max(maxAbsTx, maxAbsTy) + rotMargin)) : 1.0
+        let cropZoom = cropToFit ? min(1.9, 1 + 2 * (max(maxAbsTx, maxAbsTy) + rotMargin)) : 1.0
         return Result(corrections: corrections, cropZoom: max(1.0, cropZoom))
     }
 

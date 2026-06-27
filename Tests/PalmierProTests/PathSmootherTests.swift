@@ -83,10 +83,10 @@ struct PathSmootherTests {
         }
         let out = PathSmoother.corrections(
             raw: frames, window: 0..<600, method: .similarity, engine: .l1, smoothness: 0.6, cropToFit: true)
-        #expect(out.cropZoom <= 1.5)
+        #expect(out.cropZoom <= 1.9)
         for c in out.corrections {
-            #expect(abs(c.m[2]) <= 0.25 + 1e-9)   // tx clamped
-            #expect(abs(c.m[5]) <= 0.25 + 1e-9)   // ty clamped
+            #expect(abs(c.m[2]) <= 0.45 + 1e-9)   // tx clamped
+            #expect(abs(c.m[5]) <= 0.45 + 1e-9)   // ty clamped
             #expect(c.m.allSatisfy { $0.isFinite })
         }
     }

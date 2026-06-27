@@ -233,15 +233,14 @@ final class StabilizationManager {
             let start = clip.trimStartFrame
             let end = min(sidecar.frames.count, start + clip.sourceFramesConsumed)
             guard end > start else { return nil }
-            // Translation-only (.position) + Gaussian low-pass (.smooth): vid.stab's per-field
-            // rotation estimate drifts badly (≈70° over a clip), and L1 flattens the whole
-            // trajectory at high smoothness — fighting the real pan + amplifying that drift → "goes
-            // crazy". Gaussian preserves the low-frequency trajectory (pan/drift cancel in
-            // smoothed−raw) and removes only the high-frequency shake; dropping rotation avoids the
-            // unreliable angle estimate. Smoothness re-smooths instantly (no re-detect).
+            // Translation-only (.position) + L1 (.l1): L1 removes low-frequency sway/bob (which a
+            // Gaussian low-pass keeps) by distinguishing intended linear motion from curvature.
+            // Rotation is dropped — vid.stab's per-field angle estimate drifts ≈70° and was the
+            // source of L1 "going crazy"; without it, L1 on translation follows the real travel and
+            // kills the bob. Smoothness re-smooths instantly (no re-detect).
             let result = PathSmoother.corrections(
                 raw: sidecar.frames, window: start..<end,
-                method: .position, engine: .smooth, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
+                method: .position, engine: .l1, smoothness: stab.smoothness, cropToFit: stab.cropToFit)
             correctionCache[key] = result
             return result
         }

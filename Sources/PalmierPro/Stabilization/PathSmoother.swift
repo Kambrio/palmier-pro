@@ -63,7 +63,7 @@ enum PathSmoother {
 
         // Native engine selects the smoother. L1 = locked/cinematic (piecewise-linear);
         // Gaussian = organic (follows the camera). smoothness maps to each one's strength.
-        let lambda = pow(10.0, 1.0 + smoothness * 3.5)        // L1 penalty
+        let lambda = pow(10.0, 1.0 + smoothness * 2.5)        // L1 penalty (max ~3000: removes bob, keeps real travel)
         let sigma  = 1 + smoothness * 59                       // Gaussian window (wider than before for low-freq bob)
         func smoothChannel(_ xs: [Double]) -> [Double] {
             engine == .smooth ? gaussianSmooth(xs, sigma: sigma) : l1Smooth(xs, lambda: lambda)

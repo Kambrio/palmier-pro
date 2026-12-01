@@ -79,6 +79,14 @@ struct PreviewContainerView: View {
                 } else {
                     TransformOverlayView()
                 }
+                if editor.activeSubjectPicker != nil {
+                    SubjectPickerOverlay()
+                } else if editor.activePointPick != nil {
+                    PointPickOverlay()
+                } else {
+                    SubjectTrackOverlay()
+                    PointTrackOverlay()
+                }
                 if let slip = editor.slipPreview, isTimeline {
                     SlipTwoUpView(state: slip)
                 }
@@ -91,6 +99,8 @@ struct PreviewContainerView: View {
                               captionPreview == nil,
                               !editor.cropEditingActive,
                               editor.chromaKeySamplingClipId == nil,
+                              editor.subjectPicker == nil,
+                              editor.pointPick == nil,
                               let id = PreviewHitTester.clipID(
                                 at: value.location,
                                 viewSize: CGSize(width: scaledWidth, height: scaledHeight),
